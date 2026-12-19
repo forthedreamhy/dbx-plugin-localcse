@@ -1,0 +1,8 @@
+/dist/
+/.dbx-dev/
+.dbx-repository-signing-key.env
+.DS_Store
+*.log
+/release-candidates.json
+/backend/dbx-plugin-localcse
+/backend/dbx-plugin-localcse.exe

@@ -1,0 +1,17 @@
+{
+  "name": "Huawei LocalCSE",
+  "description": "Connect to Huawei LocalCSE (ServiceComb ServiceCenter & Kie) to manage microservices, instances, schemas, and configurations with DBX MCP support.",
+  "icon": "assets/plugin.svg",
+  "tags": ["localcse", "servicecomb", "kie", "microservices", "config-center", "huawei", "mcp"],
+  "permissions": ["host.storage"],
+  "source": "https://github.com/forthedreamhy/dbx-plugin-localcse",
+  "homepage": "https://github.com/forthedreamhy/dbx-plugin-localcse",
+  "license": "MIT",
+  "releaseNotes": "Initial release with microservices/instances management, Kie config editor (YAML syntax highlight, indent guides, pre-save diff, history timeline rollback), and 16 DBX MCP tools.",
+  "localizations": {
+    "zh-CN": {
+      "name": "华为 LocalCSE",
+      "description": "连接华为 LocalCSE（ServiceComb ServiceCenter 与 Kie 配置中心），可视化管理微服务、实例、契约和配置文件，支持 YAML 缩进提示与历史 Diff 回滚，并原生支持 DBX MCP 工具。"
+    }
+  }
+}

@@ -1,0 +1,254 @@
+{
+  "$schema": "https://raw.githubusercontent.com/t8y2/dbx/main/plugins/manifest.schema.json",
+  "manifest_version": 1,
+  "id": "io.github.forthedreamhy.localcse",
+  "name": "Huawei LocalCSE",
+  "version": "0.1.0",
+  "publisher": "forthedreamhy",
+  "description": "Connect to Huawei LocalCSE (ServiceComb ServiceCenter & Kie) to manage microservices, instances, schemas, and configurations with DBX MCP support.",
+  "source": "https://github.com/forthedreamhy/dbx-plugin-localcse",
+  "homepage": "https://github.com/forthedreamhy/dbx-plugin-localcse",
+  "icon": "assets/plugin.svg",
+  "permissions": ["host.storage"],
+  "engines": {
+    "dbx": ">=0.5.68",
+    "host_api": "^1.0"
+  },
+  "entrypoints": {
+    "backend": {
+      "protocol_versions": [1],
+      "transport": "stdio-jsonl",
+      "executable": "bin/dbx-plugin-localcse"
+    },
+    "ui": {
+      "root": "ui",
+      "entry": "ui/index.html"
+    }
+  },
+  "contributions": [
+    {
+      "type": "connection-provider",
+      "id": "io.github.forthedreamhy.localcse.connection",
+      "label": "Huawei LocalCSE",
+      "icon": "assets/plugin.svg",
+      "database_type": "localcse",
+      "description": "Connect to a Huawei LocalCSE console / gateway to manage microservices, instances, and Kie configurations.",
+      "fields": [
+        {
+          "key": "display_name",
+          "label": "Connection name",
+          "type": "text",
+          "default": "LocalCSE",
+          "placeholder": "LocalCSE Dev",
+          "binding": "name",
+          "required": true
+        },
+        {
+          "key": "host",
+          "label": "Host",
+          "type": "text",
+          "default": "127.0.0.1",
+          "placeholder": "27.196.51.69",
+          "binding": "host",
+          "required": true
+        },
+        {
+          "key": "port",
+          "label": "Port",
+          "type": "number",
+          "default": 30103,
+          "binding": "port",
+          "required": true
+        },
+        {
+          "key": "scheme",
+          "label": "Protocol",
+          "type": "select",
+          "default": "http",
+          "binding": "config",
+          "options": [
+            { "label": "HTTP", "value": "http" },
+            { "label": "HTTPS", "value": "https" }
+          ]
+        },
+        {
+          "key": "api_prefix",
+          "label": "API prefix",
+          "type": "text",
+          "default": "/api",
+          "placeholder": "/api",
+          "description": "Gateway path prefix. LocalCSE web console (port 30103) uses /api; leave empty for direct ServiceCenter/Kie endpoints.",
+          "binding": "config"
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "text",
+          "default": "default",
+          "placeholder": "default",
+          "description": "ServiceCenter & Kie project/tenant path segment.",
+          "binding": "config",
+          "required": true
+        },
+        {
+          "key": "domain",
+          "label": "Domain",
+          "type": "text",
+          "default": "default",
+          "placeholder": "default",
+          "description": "x-domain-name header sent to ServiceCenter APIs.",
+          "binding": "config",
+          "required": true
+        },
+        {
+          "key": "auth_type",
+          "label": "Authentication",
+          "type": "select",
+          "default": "none",
+          "binding": "config",
+          "options": [
+            { "label": "None (LocalCSE default)", "value": "none" },
+            { "label": "Bearer Token", "value": "bearer" },
+            { "label": "Basic Auth", "value": "basic" }
+          ]
+        },
+        {
+          "key": "username",
+          "label": "Username",
+          "type": "text",
+          "binding": "username",
+          "visible_when": { "field": "auth_type", "one_of": ["basic"] },
+          "required_when": { "field": "auth_type", "one_of": ["basic"] }
+        },
+        {
+          "key": "password",
+          "label": "Password",
+          "type": "password",
+          "binding": "password",
+          "visible_when": { "field": "auth_type", "one_of": ["basic"] },
+          "required_when": { "field": "auth_type", "one_of": ["basic"] }
+        },
+        {
+          "key": "token",
+          "label": "Bearer Token",
+          "type": "password",
+          "binding": "secret",
+          "placeholder": "Paste JWT or access token",
+          "visible_when": { "field": "auth_type", "one_of": ["bearer"] },
+          "required_when": { "field": "auth_type", "one_of": ["bearer"] }
+        },
+        {
+          "key": "timeout_secs",
+          "label": "Request timeout (seconds)",
+          "type": "number",
+          "default": 15,
+          "binding": "config"
+        },
+        {
+          "key": "insecure_tls",
+          "label": "Skip TLS certificate verification",
+          "type": "boolean",
+          "default": false,
+          "binding": "config",
+          "visible_when": { "field": "scheme", "one_of": ["https"] }
+        }
+      ],
+      "workbench": "io.github.forthedreamhy.localcse.workbench",
+      "capabilities": ["test", "connect", "disconnect"]
+    },
+    {
+      "type": "workbench",
+      "id": "io.github.forthedreamhy.localcse.workbench",
+      "label": "LocalCSE Workbench",
+      "description": "Manage Huawei LocalCSE microservices, instances, schemas, and Kie configurations.",
+      "icon": "assets/plugin.svg"
+    },
+    {
+      "type": "mcp",
+      "id": "io.github.forthedreamhy.localcse.mcp",
+      "description": "Expose Huawei LocalCSE microservice, instance, schema, and Kie configuration tools to DBX AI and external MCP clients.",
+      "ai_tools": true,
+      "external_tools": true,
+      "toolsets": [
+        {
+          "id": "services",
+          "title": "Microservices & Instances",
+          "description": "Inspect and manage LocalCSE microservices, instances, and OpenAPI schemas."
+        },
+        {
+          "id": "configs",
+          "title": "Configurations (Kie)",
+          "description": "Browse, search, publish, update, rollback, and delete LocalCSE Kie configurations."
+        }
+      ],
+      "tools": {
+        "get_overview": { "toolset": "services", "access": "read" },
+        "list_services": { "toolset": "services", "access": "read" },
+        "get_service": { "toolset": "services", "access": "read" },
+        "get_schema": { "toolset": "services", "access": "read" },
+        "list_instances": { "toolset": "services", "access": "read" },
+        "create_service": { "toolset": "services", "access": "write" },
+        "update_instance_status": { "toolset": "services", "access": "write" },
+        "delete_service": { "toolset": "services", "access": "full" },
+        "deregister_instance": { "toolset": "services", "access": "full" },
+        "list_configs": { "toolset": "configs", "access": "read" },
+        "get_config": { "toolset": "configs", "access": "read" },
+        "config_history": { "toolset": "configs", "access": "read" },
+        "create_config": { "toolset": "configs", "access": "write" },
+        "update_config": { "toolset": "configs", "access": "write" },
+        "rollback_config": { "toolset": "configs", "access": "write" },
+        "delete_config": { "toolset": "configs", "access": "full" }
+      }
+    }
+  ],
+  "localizations": {
+    "zh-CN": {
+      "name": "华为 LocalCSE",
+      "description": "连接华为 LocalCSE（ServiceComb ServiceCenter 与 Kie 配置中心），可视化管理微服务、实例、契约和配置文件，并原生支持 DBX MCP 工具。",
+      "contributions": {
+        "io.github.forthedreamhy.localcse.connection": {
+          "label": "华为 LocalCSE",
+          "description": "连接华为 LocalCSE 控制台/网关以管理微服务实例与 Kie 配置。",
+          "fields": {
+            "display_name": { "label": "连接名称", "placeholder": "LocalCSE 测试环境" },
+            "host": { "label": "主机地址", "placeholder": "27.196.51.69" },
+            "port": { "label": "端口" },
+            "scheme": { "label": "协议" },
+            "api_prefix": {
+              "label": "API 前缀",
+              "description": "LocalCSE 控制台端口（如 30103）默认使用 /api；直连 ServiceCenter/Kie 时可留空。"
+            },
+            "project": {
+              "label": "项目（Project）",
+              "description": "ServiceCenter 与 Kie 路径中的项目/租户名，默认 default。"
+            },
+            "domain": {
+              "label": "域（Domain）",
+              "description": "ServiceCenter 请求头 x-domain-name 的值，默认 default。"
+            },
+            "auth_type": {
+              "label": "认证方式",
+              "options": {
+                "none": "无认证（LocalCSE 默认）",
+                "bearer": "Bearer Token",
+                "basic": "Basic 认证"
+              }
+            },
+            "username": { "label": "用户名" },
+            "password": { "label": "密码" },
+            "token": { "label": "Bearer Token", "placeholder": "粘贴 JWT 或访问令牌" },
+            "timeout_secs": { "label": "请求超时（秒）" },
+            "insecure_tls": { "label": "跳过 TLS 证书校验" }
+          }
+        },
+        "io.github.forthedreamhy.localcse.workbench": {
+          "label": "LocalCSE 工作台",
+          "description": "可视化管理华为 LocalCSE 微服务目录、实例状态与 Kie 配置中心。"
+        },
+        "io.github.forthedreamhy.localcse.mcp": {
+          "description": "向 DBX 内置 AI 与外部 MCP 客户端暴露华为 LocalCSE 微服务、实例与配置管理工具。"
+        }
+      }
+    }
+  }
+}
