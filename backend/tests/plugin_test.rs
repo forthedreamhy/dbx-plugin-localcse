@@ -8,12 +8,19 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use dbx_plugin_localcse::client::FlexibleInt64;
+use dbx_plugin_localcse::client::{ConfigFilter, FlexibleInt64, InstanceFilter, LocalCSEClient};
 use dbx_plugin_localcse::config::{join_host_port, normalize_prefix, parse_lifecycle};
 use dbx_plugin_localcse::handler::{LocalCSEPlugin, PLUGIN_ID, PLUGIN_VERSION};
 use dbx_plugin_sdk::{PluginHandler, RequestContext};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy)]
+enum TotalMode {
+    Present,
+    Missing,
+    Null,
+}
 
 #[derive(Debug)]
 struct MockState {
@@ -23,6 +30,11 @@ struct MockState {
     deleted_service: String,
     deleted_config: String,
     deregistered: String,
+    govern_empty_instances: bool,
+    registry_instances_error: bool,
+    config_count: usize,
+    total_mode: TotalMode,
+    kie_queries: Vec<(usize, usize)>,
 }
 
 impl Default for MockState {
@@ -34,6 +46,11 @@ impl Default for MockState {
             deleted_service: String::new(),
             deleted_config: String::new(),
             deregistered: String::new(),
+            govern_empty_instances: false,
+            registry_instances_error: false,
+            config_count: 1,
+            total_mode: TotalMode::Present,
+            kie_queries: Vec::new(),
         }
     }
 }
@@ -233,7 +250,23 @@ fn route_mock(
         }
 
         ("GET", "/api/v4/default/govern/microservices/svc-001") => {
-            let inst_status = state.lock().unwrap().instance_status.clone();
+            let (inst_status, govern_empty) = {
+                let st = state.lock().unwrap();
+                (st.instance_status.clone(), st.govern_empty_instances)
+            };
+            let instances = if govern_empty {
+                json!([])
+            } else {
+                json!([
+                    {
+                        "instanceId": "inst-001",
+                        "serviceId": "svc-001",
+                        "hostName": "node-01",
+                        "endpoints": ["rest://10.0.0.1:8080"],
+                        "status": inst_status
+                    }
+                ])
+            };
             let body = json!({
                 "service": {
                     "microService": {
@@ -245,16 +278,35 @@ fn route_mock(
                         "status": "UP",
                         "schemas": ["ops-api"]
                     },
-                    "instances": [
-                        {
-                            "instanceId": "inst-001",
-                            "serviceId": "svc-001",
-                            "hostName": "node-01",
-                            "endpoints": ["rest://10.0.0.1:8080"],
-                            "status": inst_status
-                        }
-                    ]
+                    "instances": instances
                 }
+            });
+            (200, "OK", vec![], serde_json::to_vec(&body).unwrap())
+        }
+
+        ("GET", "/api/v4/default/registry/microservices/svc-001/instances") => {
+            let (inst_status, reg_err) = {
+                let st = state.lock().unwrap();
+                (st.instance_status.clone(), st.registry_instances_error)
+            };
+            if reg_err {
+                return (
+                    503,
+                    "Service Unavailable",
+                    vec![],
+                    serde_json::to_vec(&json!({ "errorMessage": "registry unavailable" })).unwrap(),
+                );
+            }
+            let body = json!({
+                "instances": [
+                    {
+                        "instanceId": "inst-001",
+                        "serviceId": "svc-001",
+                        "hostName": "node-01",
+                        "endpoints": ["rest://10.0.0.1:8080"],
+                        "status": inst_status
+                    }
+                ]
             });
             (200, "OK", vec![], serde_json::to_vec(&body).unwrap())
         }
@@ -290,11 +342,22 @@ fn route_mock(
         }
 
         ("GET", "/api/v1/default/kie/kv") => {
-            let st = state.lock().unwrap();
-            let body = json!({
-                "total": 1,
-                "data": [
-                    {
+            let limit = query
+                .get("limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(100);
+            let offset = query
+                .get("offset")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let mut st = state.lock().unwrap();
+            st.kie_queries.push((limit, offset));
+            let total_count = st.config_count;
+            let end = offset.saturating_add(limit).min(total_count);
+            let mut page = Vec::new();
+            for idx in offset..end {
+                if idx == 0 {
+                    page.push(json!({
                         "id": "kv-001",
                         "key": "com_xt_ops",
                         "value": st.config_value,
@@ -305,14 +368,38 @@ fn route_mock(
                         "update_revision": 12,
                         "create_time": "1700000000",
                         "update_time": 1700000100
-                    }
-                ]
-            });
+                    }));
+                } else {
+                    page.push(json!({
+                        "id": format!("kv-{:03}", idx + 1),
+                        "key": format!("item_{:03}", idx + 1),
+                        "value": "synthetic",
+                        "value_type": "text",
+                        "status": "enabled",
+                        "labels": { "app": "demo-app" },
+                        "create_revision": 1,
+                        "update_revision": 1,
+                        "create_time": 1700000000,
+                        "update_time": 1700000000 + idx as i64
+                    }));
+                }
+            }
+            let mut body = serde_json::Map::new();
+            body.insert("data".to_string(), Value::Array(page));
+            match st.total_mode {
+                TotalMode::Present => {
+                    body.insert("total".to_string(), json!(total_count));
+                }
+                TotalMode::Missing => {}
+                TotalMode::Null => {
+                    body.insert("total".to_string(), Value::Null);
+                }
+            }
             (
                 200,
                 "OK",
                 vec![("x-kie-revision", "12")],
-                serde_json::to_vec(&body).unwrap(),
+                serde_json::to_vec(&Value::Object(body)).unwrap(),
             )
         }
 
@@ -902,4 +989,105 @@ fn test_config_and_flexible_int64_helpers() {
     assert_eq!(settings.base_url(), "https://127.0.0.1:54321");
     assert_eq!(settings.timeout, Duration::from_secs(120));
     assert!(settings.insecure_tls);
+}
+
+#[test]
+fn test_registry_instance_consistency_and_fallback_observability() {
+    let srv = MockServer::start();
+    srv.state.lock().unwrap().govern_empty_instances = true;
+
+    let settings = parse_lifecycle(&make_lifecycle(srv.port, false)).unwrap();
+    let client = LocalCSEClient::new(settings);
+
+    // 1. Govern cache is empty, but registry returns the live instance immediately.
+    let detail = client.get_service_detail("svc-001").unwrap();
+    assert_eq!(detail.instances.len(), 1);
+    assert_eq!(detail.instances[0].instance_id, "inst-001");
+    assert_eq!(detail.instances_source, "registry");
+    assert!(detail.instances_warning.is_empty());
+
+    let instances = client
+        .list_instances(&InstanceFilter {
+            service_id: "svc-001".to_string(),
+            ..InstanceFilter::default()
+        })
+        .unwrap();
+    assert_eq!(instances.len(), 1);
+    assert_eq!(instances[0].instance_id, "inst-001");
+
+    // 2. When registry fails (HTTP 503), get_service_detail records observable cache
+    // fallback diagnostics, and service-scoped list_instances surfaces the error.
+    srv.state.lock().unwrap().registry_instances_error = true;
+    let degraded = client.get_service_detail("svc-001").unwrap();
+    assert_eq!(degraded.instances_source, "govern-cache");
+    assert!(
+        degraded.instances_warning.contains("503"),
+        "expected 503 warning, got {:?}",
+        degraded.instances_warning
+    );
+
+    let list_err = client
+        .list_instances(&InstanceFilter {
+            service_id: "svc-001".to_string(),
+            ..InstanceFilter::default()
+        })
+        .unwrap_err();
+    assert!(
+        list_err.contains("503"),
+        "expected service-scoped list_instances to surface registry 503, got {list_err:?}"
+    );
+}
+
+#[test]
+fn test_kie_pagination_modes_overview_budget_and_rollback_status() {
+    let srv = MockServer::start();
+    {
+        let mut st = srv.state.lock().unwrap();
+        st.config_count = 105;
+        st.config_status = "disabled".to_string();
+    }
+
+    let settings = parse_lifecycle(&make_lifecycle(srv.port, false)).unwrap();
+    let client = LocalCSEClient::new(settings);
+
+    // 1. Pagination across 105 items works whether `total` is present, missing, or null.
+    for mode in [TotalMode::Present, TotalMode::Missing, TotalMode::Null] {
+        {
+            let mut st = srv.state.lock().unwrap();
+            st.total_mode = mode;
+            st.kie_queries.clear();
+        }
+        let resp = client.list_configs(&ConfigFilter::default()).unwrap();
+        assert_eq!(resp.total, 105, "mode={mode:?}");
+        assert_eq!(resp.data.len(), 105, "mode={mode:?}");
+        assert!(!resp.truncated, "mode={mode:?}");
+        let queries = srv.state.lock().unwrap().kie_queries.clone();
+        assert_eq!(queries, vec![(100, 0), (100, 100)], "mode={mode:?}");
+    }
+
+    // 2. get_overview uses a single lightweight `limit=1&offset=0` probe instead of
+    // scanning every Kie page when `total` is provided.
+    {
+        let mut st = srv.state.lock().unwrap();
+        st.total_mode = TotalMode::Present;
+        st.kie_queries.clear();
+    }
+    let overview = client.get_overview().unwrap();
+    assert!(overview.kie_available);
+    assert_eq!(overview.config_total, 105);
+    assert_eq!(overview.kie_revision, "12");
+    assert_eq!(srv.state.lock().unwrap().kie_queries, vec![(1, 0)]);
+
+    // 3. Hitting the page budget explicitly flags `truncated: true`.
+    let capped = client
+        .list_configs_with_budget(&ConfigFilter::default(), 50, 2)
+        .unwrap();
+    assert_eq!(capped.data.len(), 100);
+    assert!(capped.truncated);
+
+    // 4. Rollback restores both historical `value` AND `status` (disabled -> enabled).
+    let rolled = client.rollback_config("kv-001", 5).unwrap();
+    assert!(rolled.value.contains("7070"));
+    assert_eq!(rolled.status, "enabled");
+    assert_eq!(srv.state.lock().unwrap().config_status, "enabled");
 }

@@ -224,6 +224,7 @@ const I18N = {
 const state = {
   lang: "zh",
   connectionId: "",
+  contextGeneration: 0,
   readOnly: false,
   loading: false,
   autoRefreshSecs: 0,
@@ -346,33 +347,101 @@ function hideErrorBanner() {
   $("#conn-dot").className = "status-dot dot-ok";
 }
 
-async function reopenSession() {
+const INACTIVE_SESSION_CODE = -32002;
+const SAFE_RETRY_METHODS = new Set([
+  "localcse/getOverview",
+  "localcse/listServices",
+  "localcse/getService",
+  "localcse/getSchema",
+  "localcse/listInstances",
+  "localcse/listConfigs",
+  "localcse/getConfig",
+  "localcse/getConfigHistory",
+]);
+const reopenInFlight = new Map();
+
+function isSessionInactiveError(err) {
+  if (!err) return false;
+  if (typeof err.code === "number") {
+    return err.code === INACTIVE_SESSION_CODE;
+  }
+  const msg = String(err.message || err || "").trim();
+  // DBX Desktop strips JSON-RPC error codes across the iframe bridge and only
+  // forwards the error message string. Exclude upstream LocalCSE errors and
+  // match only our sidecar's exact -32002 inactive-session error message.
+  if (/LocalCSE HTTP|request to LocalCSE failed/i.test(msg)) {
+    return false;
+  }
+  return (
+    /^Connection is not active$/i.test(msg) ||
+    /(?:\[-32002\]|\b-32002\b).*Connection is not active/i.test(msg) ||
+    /(?:^|:\s*)Connection is not active$/i.test(msg)
+  );
+}
+
+async function reopenSession(targetConnectionId = state.connectionId) {
   // Workbench tabs can outlive the sidecar process (DBX restart, plugin reload,
   // or the same connection opened in multiple tabs). Ask the host to rebuild the
-  // sidecar session before issuing backend calls.
-  if (!state.connectionId || typeof window.dbxPlugin?.request !== "function") return;
-  try {
-    await window.dbxPlugin.request("host.reopenConnection", { connectionId: state.connectionId });
-  } catch {
-    // Some hosts establish the session themselves; the invoke call will surface
-    // the real error if the session is still missing.
+  // sidecar session before issuing backend calls, deduplicated per connection.
+  const connId = targetConnectionId;
+  if (!connId) return false;
+  const invokeReopen =
+    typeof window.dbxPlugin?.reopenConnection === "function"
+      ? () => window.dbxPlugin.reopenConnection(connId)
+      : typeof window.dbxPlugin?.request === "function"
+        ? () => window.dbxPlugin.request("host.reopenConnection", { connectionId: connId })
+        : null;
+  if (!invokeReopen) return false;
+  if (reopenInFlight.has(connId)) {
+    return reopenInFlight.get(connId);
   }
+  const pending = (async () => {
+    try {
+      await invokeReopen();
+      return true;
+    } catch {
+      // Some hosts establish the session themselves; the invoke call will surface
+      // the real error if the session is still missing.
+      return false;
+    } finally {
+      reopenInFlight.delete(connId);
+    }
+  })();
+  reopenInFlight.set(connId, pending);
+  return pending;
 }
 
 async function rpc(method, params = {}) {
-  if (!state.connectionId) {
+  const connId = state.connectionId;
+  const contextGen = state.contextGeneration || 0;
+  if (!connId) {
     throw new Error("No active LocalCSE connection");
   }
-  const invoke = () => window.dbxPlugin.invoke(method, { connectionId: state.connectionId, ...params });
+  const isContextCurrent = () =>
+    state.connectionId === connId && (state.contextGeneration || 0) === contextGen;
+  const invoke = () => window.dbxPlugin.invoke(method, { ...params, connectionId: connId });
   try {
     return await invoke();
   } catch (err) {
-    const msg = err?.message || String(err || "");
-    if (/not active|not established|no active|connection.*missing/i.test(msg)) {
-      await reopenSession();
-      return await invoke();
+    if (!isSessionInactiveError(err)) {
+      throw err;
     }
-    throw err;
+    if (!isContextCurrent()) {
+      throw new Error("Connection changed; cancelled pending request");
+    }
+    const reopened = await reopenSession(connId);
+    if (!isContextCurrent()) {
+      throw new Error("Connection changed; cancelled pending request");
+    }
+    if (!reopened) {
+      throw err;
+    }
+    // Never automatically replay mutating RPCs; rebuild the session so the user
+    // can safely re-issue the action if they still want it applied.
+    if (!SAFE_RETRY_METHODS.has(method)) {
+      throw new Error("LocalCSE session reconnected; please retry this action");
+    }
+    return await invoke();
   }
 }
 
@@ -490,7 +559,10 @@ function closeActionMenu() {
 // --- Data Loading ---
 
 async function refreshAll(isBackground = false) {
-  if (!state.connectionId || state.loading) return;
+  const connId = state.connectionId;
+  const gen = state.contextGeneration;
+  if (!connId || state.loading) return;
+  const isStale = () => state.connectionId !== connId || state.contextGeneration !== gen;
   state.loading = true;
   if (!isBackground) {
     $("#btn-refresh").disabled = true;
@@ -503,6 +575,7 @@ async function refreshAll(isBackground = false) {
       rpc("localcse/listInstances"),
       rpc("localcse/listConfigs").catch(() => ({ total: 0, data: [] })),
     ]);
+    if (isStale()) return;
     hideErrorBanner();
     state.overview = overview;
     state.readOnly = Boolean(overview?.connection?.readOnly);
@@ -532,18 +605,22 @@ async function refreshAll(isBackground = false) {
       if (stillExists) await loadServiceDetail(state.selectedServiceId, true);
       else closeServiceDetail();
     }
+    if (isStale()) return;
     if (state.selectedConfigId && !state.configDirty) {
       const found = state.configs.find((c) => c.id === state.selectedConfigId);
       if (found) applySelectedConfigData(found);
       else clearConfigSelection();
     }
   } catch (err) {
+    if (isStale()) return;
     showErrorBanner(err.message || String(err));
     if (!isBackground) showToast(err.message || String(err), "err");
   } finally {
-    state.loading = false;
-    $("#btn-refresh").disabled = false;
-    $("#refresh-icon").classList.remove("spinning");
+    if (!isStale()) {
+      state.loading = false;
+      $("#btn-refresh").disabled = false;
+      $("#refresh-icon").classList.remove("spinning");
+    }
   }
 }
 
@@ -2198,8 +2275,12 @@ async function init() {
   const handleContext = async (ctx) => {
     const nextConnId = ctx?.connectionId || ctx?.id || "";
     if (nextConnId && nextConnId !== state.connectionId) {
+      state.contextGeneration += 1;
+      const gen = state.contextGeneration;
       state.connectionId = nextConnId;
-      await reopenSession();
+      state.loading = false;
+      await reopenSession(nextConnId);
+      if (state.connectionId !== nextConnId || state.contextGeneration !== gen) return;
       refreshAll(false);
     }
   };

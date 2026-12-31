@@ -7,7 +7,7 @@
   "source": "https://github.com/forthedreamhy/dbx-plugin-localcse",
   "homepage": "https://github.com/forthedreamhy/dbx-plugin-localcse",
   "license": "MIT",
-  "releaseNotes": "Fix instance/detail consistency by reading instance lists from the registry API, paginate Kie configuration listings beyond 100 items, restore config status when rolling back revisions, and re-open the sidecar session from the workbench UI after host/sidecar restarts.",
+  "releaseNotes": "Read service-scoped instances from the strongly consistent registry API (with observable cache fallback), paginate Kie configuration listings beyond 100 items while keeping overview stats lightweight, restore config status on rollback, and safely reconnect the workbench sidecar session after restarts.",
   "localizations": {
     "zh-CN": {
       "name": "华为 LocalCSE",

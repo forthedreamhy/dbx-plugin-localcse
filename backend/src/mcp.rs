@@ -544,11 +544,17 @@ fn dispatch_mcp_tool(
                 }
                 items.push(entry);
             }
-            Ok(json!({
+            let mut result = json!({
                 "total": list.total,
                 "revision": list.revision,
                 "configs": items,
-            }))
+            });
+            if list.truncated {
+                if let Value::Object(ref mut map) = result {
+                    map.insert("truncated".to_string(), json!(true));
+                }
+            }
+            Ok(result)
         }
 
         "get_config" => {

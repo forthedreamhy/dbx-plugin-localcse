@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -356,11 +356,11 @@ impl LocalCSEClient {
             kie_error: String::new(),
             checked_at_unix,
         };
-        match self.list_configs(&ConfigFilter::default()) {
-            Ok(configs) => {
+        match self.get_config_summary() {
+            Ok((total, revision)) => {
                 res.kie_available = true;
-                res.config_total = configs.total;
-                res.kie_revision = configs.revision;
+                res.config_total = total;
+                res.kie_revision = revision;
             }
             Err(err) => {
                 res.kie_available = false;
@@ -436,9 +436,20 @@ impl LocalCSEClient {
         // The govern/detail endpoint is served from ServiceCenter's cache and can
         // briefly lag behind instance register/status/deregister calls. Prefer the
         // strongly consistent registry instances endpoint so the detail pane and
-        // instance lists reflect changes immediately.
-        if let Ok(instances) = self.list_service_instances(id) {
-            resp.service.instances = instances;
+        // service-scoped instance lists reflect changes immediately, while keeping
+        // any cache fallback observable.
+        match self.list_service_instances(id) {
+            Ok(instances) => {
+                resp.service.instances = instances;
+                resp.service.instances_source = "registry".to_string();
+            }
+            Err(err) => {
+                eprintln!(
+                    "[dbx-plugin-localcse] registry instances lookup failed for {id}, falling back to govern cache: {err}"
+                );
+                resp.service.instances_source = "govern-cache".to_string();
+                resp.service.instances_warning = err;
+            }
         }
         Ok(resp.service)
     }
@@ -560,6 +571,12 @@ impl LocalCSEClient {
     ) -> Result<Vec<InstanceWithService>, String> {
         if !filter.service_id.is_empty() {
             let detail = self.get_service_detail(&filter.service_id)?;
+            if !detail.instances_warning.is_empty() {
+                return Err(format!(
+                    "failed to fetch strongly consistent instances from registry: {}",
+                    detail.instances_warning
+                ));
+            }
             return Ok(flatten_instances(&[detail], filter));
         }
         let services = self.list_services(
@@ -617,25 +634,75 @@ impl LocalCSEClient {
 
     // --- Kie Config Center Methods ---
 
+    /// Lightweight count + revision check using `limit=1&offset=0` so `get_overview`
+    /// avoids a full paginated scan of all configs on every refresh cycle.
+    pub fn get_config_summary(&self) -> Result<(usize, String), String> {
+        let u = self.kie_url("/kv?limit=1&offset=0");
+        let (headers, resp): (HeaderMap, KiePageResponse) = self.do_json("GET", &u, None)?;
+        let revision = header_str(&headers, "x-kie-revision");
+        if let Some(total) = resp.total {
+            return Ok((total, revision));
+        }
+        if resp.data.is_empty() {
+            return Ok((0, revision));
+        }
+        // Fallback for non-standard gateways that omit `total`.
+        let full = self.list_configs(&ConfigFilter::default())?;
+        let rev = if full.revision.is_empty() {
+            revision
+        } else {
+            full.revision
+        };
+        Ok((full.total, rev))
+    }
+
     pub fn list_configs(&self, filter: &ConfigFilter) -> Result<KieListResponse, String> {
         // Kie caps `limit` at 100 and defaults to a single page; walk all pages so
         // deployments with more than one page of configs are fully visible.
         const PAGE_SIZE: usize = 100;
         const MAX_PAGES: usize = 1000;
+        self.list_configs_with_budget(filter, PAGE_SIZE, MAX_PAGES)
+    }
+
+    pub fn list_configs_with_budget(
+        &self,
+        filter: &ConfigFilter,
+        page_size: usize,
+        max_pages: usize,
+    ) -> Result<KieListResponse, String> {
+        let page_size = page_size.clamp(1, 100);
+        let max_pages = max_pages.max(1);
         let mut all_data: Vec<KieKV> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
         let mut revision = String::new();
-        for page in 0..MAX_PAGES {
-            let offset = page * PAGE_SIZE;
-            let u = self.kie_url(&format!("/kv?limit={PAGE_SIZE}&offset={offset}"));
-            let (headers, resp): (HeaderMap, KieListResponse) = self.do_json("GET", &u, None)?;
+        let mut raw_fetched: usize = 0;
+        let mut truncated = false;
+
+        for page in 0..max_pages {
+            let offset = page * page_size;
+            let u = self.kie_url(&format!("/kv?limit={page_size}&offset={offset}"));
+            let (headers, resp): (HeaderMap, KiePageResponse) = self.do_json("GET", &u, None)?;
             if revision.is_empty() {
                 revision = header_str(&headers, "x-kie-revision");
             }
             let page_len = resp.data.len();
-            let total = resp.total.max(page_len);
-            all_data.extend(resp.data);
-            if page_len == 0 || all_data.len() >= total || page_len < PAGE_SIZE {
+            raw_fetched += page_len;
+            for item in resp.data {
+                if !item.id.is_empty() && !seen_ids.insert(item.id.clone()) {
+                    continue;
+                }
+                all_data.push(item);
+            }
+            let reached_reported_total =
+                matches!(resp.total, Some(t) if t > 0 && raw_fetched >= t);
+            if page_len == 0 || page_len < page_size || reached_reported_total {
                 break;
+            }
+            if page + 1 == max_pages {
+                truncated = true;
+                eprintln!(
+                    "[dbx-plugin-localcse] Kie config listing reached page budget ({max_pages} pages, {raw_fetched} items); results may be incomplete"
+                );
             }
         }
         let mut filtered: Vec<KieKV> = all_data
@@ -652,6 +719,7 @@ impl LocalCSEClient {
             total,
             revision,
             data: filtered,
+            truncated,
         })
     }
 
@@ -1074,6 +1142,18 @@ pub struct ServiceDetail {
     pub providers: Vec<MicroService>,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub consumers: Vec<MicroService>,
+    #[serde(
+        default,
+        rename = "instancesSource",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub instances_source: String,
+    #[serde(
+        default,
+        rename = "instancesWarning",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub instances_warning: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1236,6 +1316,18 @@ pub struct KieKV {
     pub update_time: FlexibleInt64,
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct KiePageResponse {
+    #[serde(default)]
+    total: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    data: Vec<KieKV>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KieListResponse {
     #[serde(default, deserialize_with = "deserialize_null_default")]
@@ -1248,6 +1340,8 @@ pub struct KieListResponse {
     pub revision: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub data: Vec<KieKV>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
 }
 
 #[derive(Debug, Default, Clone)]
