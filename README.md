@@ -1,69 +1,67 @@
-# DBX Huawei LocalCSE Plugin (`io.github.forthedreamhy.localcse`)
+# DBX Huawei LocalCSE Plugin
 
 English | [简体中文](./README.zh-CN.md)
 
-A [DBX](https://github.com/t8y2/dbx) plugin for **Huawei LocalCSE (Apache ServiceComb ServiceCenter v4 & Kie v1)**. It provides a Nacos-style sandboxed workbench UI, a lightweight Rust sidecar backend, and full **DBX MCP Server (`dbx_localcse__*`)** integration.
+A [DBX](https://github.com/t8y2/dbx) plugin for **Huawei LocalCSE** (Apache ServiceComb ServiceCenter & Kie). It lets you visually browse and manage microservices, instances, schemas, and configurations right inside DBX, and optionally expose LocalCSE tools to DBX AI and external MCP clients.
 
 ## Features
 
-### 1. Microservices & Instances (ServiceCenter v4)
-- **Cluster Overview**: Live apps, microservices (online/total), instances, and Kie configuration counts with clickable health filter chips and configurable auto-refresh (`Off / 5s / 15s / 30s`).
-- **Microservices Directory**: Filter by app, environment, version, or keyword; full-row click opens the detail drawer with **Instances**, **OpenAPI Schemas**, **Provider/Consumer Dependencies**, **Metadata JSON**, and one-click jumps to related configs/instances. Supports creating and force-deleting services.
-- **Instance Governance**: Flat cross-service view of all instances (`hostName`, clickable copyable `Endpoints`, status, timestamp), contextual primary actions, floating action menu (**UP / DOWN / OUTOFSERVICE / TESTING / Deregister**), and multi-select batch status updates.
+- **Microservices & Instances (ServiceCenter)**
+  - View live cluster statistics (apps, microservices, instances, and configurations) with clickable status filters and configurable auto-refresh (`Off / 5s / 15s / 30s`).
+  - Filter microservices by app, environment, version, or keyword; inspect instances, OpenAPI/Swagger schemas, provider/consumer dependencies, and metadata; create or delete services.
+  - Manage instances across services: copy endpoints with one click, change status (`UP` / `DOWN` / `OUTOFSERVICE` / `TESTING`), deregister instances, and perform batch status updates.
+- **Configuration Management (Kie)**
+  - Browse and filter configurations by key, status (`enabled` / `disabled`), scope (`app` / `service` / `custom`), or microservice name.
+  - Edit YAML, JSON, properties, and text configs with syntax highlighting, indent guides, misalignment warnings, `Ctrl/Cmd+S` save, pre-save Diff preview, JSON formatting, and one-click cloning.
+  - Inspect historical revisions in a timeline Diff viewer (**Changes-only**, **Full Diff**, **Raw Content**) and roll back to any revision (restoring both content and status).
+- **DBX AI & MCP Integration**
+  - Exposes LocalCSE tools (`dbx_localcse__*`) for both DBX built-in AI and external MCP clients with `read` / `write` / `full` permission controls.
+- **Read-only Safety**
+  - When a connection is marked **Read-only** in DBX, all write and delete operations are blocked in both the Workbench UI and MCP.
 
-### 2. Configurations (Kie v1)
-- **Master-Detail Config Editor**: Filter by key, status (`enabled` / `disabled`), scope (`app` / `service` / `custom`), and microservice name.
-- **YAML & Code Ergonomics**: Live syntax highlighting (distinct comment row styling, 2-space indent guides, odd-space & tab misalignment warnings), synchronized line-number gutter, dirty-state protection, `Ctrl/Cmd+S` save, `Tab`/`Shift+Tab` indent, pre-save inline Diff preview, JSON formatting & validation, and one-click config cloning.
-- **Revision Timeline & Rollback**: Dual-pane revision timeline with **Changes-only (±3 context)**, **Full Diff**, and **Raw Content** views, `+N / -M` diff stats, copy revision, and one-click rollback.
+## How to Use
 
-### 3. DBX MCP Server Integration
-Declares `mcp` contribution with `external_tools: true` and `ai_tools: true`. Once authorized in **DBX Settings → MCP → Capabilities**, DBX exposes **16 tools** under the `dbx_localcse__*` namespace (supporting cold-start `lifecycle` calls from external MCP clients without opening a desktop tab first):
+### 1. Install the Plugin
 
-| Exposed MCP Tool | Toolset | Access | Description |
-| --- | --- | --- | --- |
-| `dbx_localcse__get_overview` | `services` | `read` | Cluster statistics (apps, services, instances) and Kie config total |
-| `dbx_localcse__list_services` | `services` | `read` | List microservices with optional app/name/env/version/search filters |
-| `dbx_localcse__get_service` | `services` | `read` | Inspect full service details, instances, schema IDs, and dependencies |
-| `dbx_localcse__get_schema` | `services` | `read` | Read a microservice's OpenAPI / Swagger schema contract |
-| `dbx_localcse__list_instances` | `services` | `read` | List instances filtered by service, status, or keyword |
-| `dbx_localcse__create_service` | `services` | `write` | Register a new microservice |
-| `dbx_localcse__update_instance_status` | `services` | `write` | Update instance status (`UP`/`DOWN`/`OUTOFSERVICE`/`STARTING`/`TESTING`) |
-| `dbx_localcse__delete_service` | `services` | `full` | Delete a microservice (`force=true` by default) |
-| `dbx_localcse__deregister_instance` | `services` | `full` | Deregister a microservice instance |
-| `dbx_localcse__list_configs` | `configs` | `read` | List Kie configurations with key/status/scope/label filters |
-| `dbx_localcse__get_config` | `configs` | `read` | Read full config content & metadata by `kv_id` or `key` |
-| `dbx_localcse__config_history` | `configs` | `read` | List historical revisions of a config item |
-| `dbx_localcse__create_config` | `configs` | `write` | Create a new Kie configuration item |
-| `dbx_localcse__update_config` | `configs` | `write` | Update config content and/or `enabled`/`disabled` status |
-| `dbx_localcse__rollback_config` | `configs` | `write` | Rollback a config item to a historical `revision` |
-| `dbx_localcse__delete_config` | `configs` | `full` | Permanently delete a Kie configuration item |
+1. Open **DBX** and go to **Plugin Center → Marketplace**.
+2. Search for **Huawei LocalCSE** and click **Install**.
 
-> If a DBX connection is marked **Read-only**, the Rust sidecar blocks all write operations across both the Workbench UI and MCP calls.
+### 2. Create a LocalCSE Connection
 
-## Development & Packaging
+Click **New Connection**, choose **Huawei LocalCSE**, and fill in your LocalCSE details:
 
-```bash
-# Run Rust unit & protocol tests
-cd backend && cargo test
+| Field | Default | Description |
+| --- | --- | --- |
+| **Connection name** | `LocalCSE` | Display name for this connection (e.g. `LocalCSE Dev`). |
+| **Host** | `127.0.0.1` | Hostname or IP address of your LocalCSE server. |
+| **Port** | `30103` | LocalCSE console/gateway port. |
+| **Protocol** | `HTTP` | Choose `HTTP` or `HTTPS` (for self-signed HTTPS, enable **Skip TLS certificate verification**). |
+| **API prefix** | `/api` | Default for the LocalCSE console (`30103`). Leave empty when connecting directly to native ServiceCenter/Kie ports. |
+| **Project / Domain** | `default` / `default` | ServiceCenter & Kie project and `x-domain-name` header values. |
+| **Authentication** | `None` | Choose `None`, `Bearer Token`, or `Basic Auth` as required by your server. |
+| **Request timeout** | `15` | HTTP request timeout in seconds. |
 
-# Local browser dev host (without launching DBX)
-npx @dbx-app/plugin-cli dev --path . --port 5190
+Click **Test Connection** to verify connectivity, then save and connect.
 
-# Build unsigned .dbxp package for current platform
-npx @dbx-app/plugin-cli package .
-```
+> **Tip:** Check **Read-only** in DBX connection settings for production environments if you want to prevent accidental changes.
 
-## Installing & Using in DBX
+### 3. Manage LocalCSE in the Workbench
 
-1. **Install**: Install from DBX **Plugin Center → Marketplace** (or enable *Allow unsigned development packages* under **Plugin Center → Settings** to install a locally built `dist/*.dbxp`).
-2. **Create Connection**: Choose **Huawei LocalCSE** and configure:
-   - **Host**: e.g. `127.0.0.1`
-   - **Port**: `30103` (default LocalCSE console/gateway port)
-   - **Protocol**: `HTTP` (or `HTTPS`)
-   - **API prefix**: `/api` (default for LocalCSE console port `30103`; leave empty if connecting directly to native ServiceCenter/Kie ports)
-   - **Project / Domain**: `default` / `default`
-   - **Authentication**: `None` (default), `Bearer Token`, or `Basic Auth`
-3. **Enable MCP**: Open **Settings → MCP → Capabilities**, enable **Huawei LocalCSE**, choose your desired access ceiling (`read` / `write` / `full`), and grant the target connection under **MCP → Permissions**.
+Double-click or open the connected **Huawei LocalCSE** item to launch the **LocalCSE Workbench**:
+
+- **Top bar**: Shows live counts and quick chips for abnormal instances or disabled configs (click to jump straight to filtered items), plus manual refresh and auto-refresh interval controls.
+- **Microservices tab**: Search or filter services, click any row to open its detail drawer (instances, OpenAPI schemas, dependencies, metadata JSON), jump to related configs, or create/delete services.
+- **Instances tab**: View all instances in one table, click any endpoint to copy it, use row actions to switch status or deregister, or select multiple rows for batch updates.
+- **Configurations tab**: Pick a config from the left list to view or edit on the right. Press `Ctrl/Cmd+S` to save, click **Preview Diff** to check changes before saving, toggle **Enable/Disable**, **Clone**, or create a new config.
+- **History tab**: Select a configuration to compare historical revisions against the current version and click **Rollback** to restore a previous revision.
+
+### 4. Enable DBX AI & MCP Tools (Optional)
+
+1. Open DBX **Settings → MCP → Capabilities**.
+2. Enable **Huawei LocalCSE** and select the maximum permission level (`read`, `write`, or `full`).
+3. Go to **Settings → MCP → Permissions** and authorize the target LocalCSE connection(s).
+
+Once enabled, DBX AI and connected MCP clients can query services, instances, schemas, and configurations (or perform allowed updates) via `dbx_localcse__*` tools.
 
 ## License
 

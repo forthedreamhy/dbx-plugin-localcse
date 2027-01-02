@@ -1,69 +1,67 @@
-# DBX 华为 LocalCSE 插件（`io.github.forthedreamhy.localcse`）
+# DBX 华为 LocalCSE 插件
 
 [English](./README.md) | 简体中文
 
-面向 [DBX](https://github.com/t8y2/dbx) 的华为 **LocalCSE（ServiceComb ServiceCenter v4 + Kie v1 配置中心）** 插件。提供类似 Nacos 的可视化沙箱工作台与轻量级 Rust Sidecar 后端，并完整接入 **DBX MCP Server（`dbx_localcse__*`）**。
+面向 [DBX](https://github.com/t8y2/dbx) 的 **华为 LocalCSE**（Apache ServiceComb ServiceCenter 与 Kie 配置中心）插件。让你可以在 DBX 内可视化管理微服务、实例、服务契约与配置文件，并按需接入 DBX AI 和外部 MCP 客户端。
 
-## 核心能力
+## 功能介绍
 
-### 1. 微服务与实例治理（ServiceCenter v4）
-- **集群概览**：顶栏紧凑展示应用数、微服务/实例/配置计数与异常指标快捷芯片（点击异常实例/禁用配置一键筛选），支持 `关闭 / 5s / 15s / 30s` 定时自动刷新。
-- **微服务目录**：按应用、环境、版本、关键字筛选；整行点击展开右侧详情抽屉，查看 **实例、OpenAPI 服务契约、Provider/Consumer 调用关系与元数据 JSON**，支持一键跳转关联配置或实例列表，支持新建与强制删除微服务。
-- **实例状态管理**：跨服务平铺查看所有实例（点击 Endpoint 一键复制），提供上下文主按钮、更多操作菜单（**上线 / 下线 / 摘机 / 拨测 / 注销**）及多选批量状态治理。
+- **微服务与实例治理（ServiceCenter）**
+  - 顶栏实时展示应用、微服务、实例和配置统计，点击异常实例或禁用配置芯片可一键筛选，支持定时自动刷新（`关闭 / 5s / 15s / 30s`）。
+  - 按应用、环境、版本、关键字检索微服务；点击服务行即可查看实例、OpenAPI/Swagger 服务契约、Provider/Consumer 调用关系与元数据，支持新建和删除微服务。
+  - 跨服务统一查看与管理实例：点击 Endpoint 一键复制，支持单条或批量切换状态（`UP` / `DOWN` / `OUTOFSERVICE` / `TESTING`）及注销实例。
+- **配置管理（Kie）**
+  - 按 Key、状态（启用 / 禁用）、作用域（应用级 / 微服务级 / 自定义标签）与微服务名筛选配置项。
+  - 支持 YAML、JSON、properties、文本等格式编辑，提供语法高亮、缩进参考线与错位提示、`Ctrl/Cmd+S` 保存、保存前 Diff 预览、JSON 格式化及一键克隆配置。
+  - 历史版本时间轴对比（支持「仅看变更」「完整对比」「版本原文」三种视图），支持一键回滚到任意历史版本（同步恢复内容与启用/禁用状态）。
+- **DBX AI 与 MCP 支持**
+  - 开启授权后可向 DBX 内置 AI 和外部 MCP 客户端提供 LocalCSE 查询与治理工具（`dbx_localcse__*`），支持按 `read` / `write` / `full` 分级控制权限。
+- **只读保护**
+  - 在 DBX 连接设置中勾选「只读（Read-only）」后，工作台与 MCP 两端均会拦截所有写入与删除操作。
 
-### 2. 配置管理（Kie v1）
-- **分栏配置编辑器**：按 Key、状态（启用 / 禁用）、作用域（应用级 / 微服务级 / 自定义标签）与微服务名筛选。
-- **YAML 与编辑体验**：实时语法高亮（注释行柔和底纹与独立配色、2 空格垂直缩进对齐参考线、奇数空格与 Tab 错位高亮警示）、同步行号槽、未保存草稿防误丢保护、`Ctrl/Cmd+S` 保存、`Tab`/`Shift+Tab` 缩进、保存前实时 Diff 预览、JSON 格式化与语法校验、一键克隆配置。
-- **历史配置时间轴与回滚**：双栏历史版本时间轴，支持 **「仅看变更（±3 行上下文）」「完整对比」「版本原文」** 三种视图，展示 `+N / -M` 变更统计并支持一键复制或回滚。
+## 使用说明
 
-### 3. DBX MCP 支持
-本插件在 `manifest.json` 中声明了 `mcp` 贡献点（`external_tools: true`、`ai_tools: true`），在 DBX **设置 → MCP → 能力（Capabilities）** 授权后将以 `dbx_localcse__<tool>` 命名空间暴露 **16 个工具**（支持外部 MCP 客户端冷启动直接通过宿主注入的 `lifecycle` 调用）：
+### 1. 安装插件
 
-| 工具名（MCP 暴露名） | 分组 | 权限级别 | 功能说明 |
-| --- | --- | --- | --- |
-| `dbx_localcse__get_overview` | `services` | `read` | 获取应用/微服务/实例统计与 Kie 配置总数 |
-| `dbx_localcse__list_services` | `services` | `read` | 按应用、名称、环境、版本检索微服务列表 |
-| `dbx_localcse__get_service` | `services` | `read` | 查看单个微服务详情、实例、Schema 与调用关系 |
-| `dbx_localcse__get_schema` | `services` | `read` | 读取指定微服务的 OpenAPI / Swagger 契约内容 |
-| `dbx_localcse__list_instances` | `services` | `read` | 按微服务/状态/关键字查询实例列表 |
-| `dbx_localcse__create_service` | `services` | `write` | 注册新微服务 |
-| `dbx_localcse__update_instance_status` | `services` | `write` | 变更实例状态（`UP`/`DOWN`/`OUTOFSERVICE`/`STARTING`/`TESTING`） |
-| `dbx_localcse__delete_service` | `services` | `full` | 删除微服务（默认 `force=true`） |
-| `dbx_localcse__deregister_instance` | `services` | `full` | 注销指定微服务实例 |
-| `dbx_localcse__list_configs` | `configs` | `read` | 按 Key、状态、标签/作用域检索 Kie 配置列表 |
-| `dbx_localcse__get_config` | `configs` | `read` | 按 `kv_id` 或 `key` 读取配置完整内容与元数据 |
-| `dbx_localcse__config_history` | `configs` | `read` | 查询配置项历史 revision 列表 |
-| `dbx_localcse__create_config` | `configs` | `write` | 创建新 Kie 配置项 |
-| `dbx_localcse__update_config` | `configs` | `write` | 更新配置内容和/或启用禁用状态 |
-| `dbx_localcse__rollback_config` | `configs` | `write` | 回滚配置项到指定历史 `revision` |
-| `dbx_localcse__delete_config` | `configs` | `full` | 永久删除 Kie 配置项 |
+1. 打开 **DBX**，进入 **插件中心 → 插件市场**。
+2. 搜索 **华为 LocalCSE**（或 `Huawei LocalCSE`），点击 **安装**。
 
-> 若 DBX 连接勾选了「只读（Read-only）」，Rust Sidecar 会在工作台与 MCP 双端统一拦截所有写操作。
+### 2. 新建连接
 
-## 本地开发与打包
+点击 **新建连接**，选择 **华为 LocalCSE**，按实际环境填写连接参数：
 
-```bash
-# 运行 Rust 单元与协议测试
-cd backend && cargo test
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| **连接名称** | `LocalCSE` | 自定义连接显示名称（例如 `LocalCSE 测试环境`）。 |
+| **主机地址（Host）** | `127.0.0.1` | LocalCSE 服务的主机名或 IP。 |
+| **端口（Port）** | `30103` | LocalCSE 控制台/网关端口。 |
+| **协议（Protocol）** | `HTTP` | 支持 `HTTP` / `HTTPS`（自签名证书可勾选 **跳过 TLS 证书校验**）。 |
+| **API 前缀（API prefix）** | `/api` | 连接控制台端口（`30103`）保持默认 `/api`；直连原生 ServiceCenter/Kie 端口时留空。 |
+| **项目 / 域** | `default` / `default` | 对应 ServiceCenter 与 Kie 的 Project 及 `x-domain-name` 请求头。 |
+| **认证方式** | `无认证` | 按需选择 `无认证`、`Bearer Token` 或 `Basic 认证`。 |
+| **请求超时** | `15` | 接口请求超时时间（单位：秒）。 |
 
-# 独立浏览器调试（无需启动 DBX）
-npx @dbx-app/plugin-cli dev --path . --port 5190
+点击 **测试连接** 确认连通后保存并连接。
 
-# 打包当前平台未签名 .dbxp 开发包
-npx @dbx-app/plugin-cli package .
-```
+> **提示：** 生产环境建议在 DBX 连接设置中勾选 **只读（Read-only）**，防止误操作修改配置或实例状态。
 
-## 在 DBX 中安装与使用
+### 3. 在工作台中使用
 
-1. **安装插件**：在 DBX **插件中心 → 插件市场** 搜索安装；或本地开发时在 **插件中心 → 设置 → 第三方与开发者选项** 开启 **允许安装未签名开发包** 并选择本地构建的 `dist/*.dbxp`。
-2. **新建连接**：选择 **华为 LocalCSE（Huawei LocalCSE）**：
-   - **主机地址（Host）**：例如 `127.0.0.1`
-   - **端口（Port）**：`30103`（LocalCSE 控制台统一端口）
-   - **协议（Protocol）**：`HTTP`（或 `HTTPS`）
-   - **API 前缀（API prefix）**：`/api`（控制台端口 `30103` 保持默认 `/api`；直连原生 ServiceCenter/Kie 端口时可留空）
-   - **项目 / 域**：`default` / `default`
-   - **认证方式**：默认 `无认证`，按需支持 `Bearer Token` 或 `Basic 认证`
-3. **开启 DBX MCP**：进入 **设置 → MCP → 能力（Capabilities）** 开启 **华为 LocalCSE** 并选择权限上限，在 **MCP → 权限** 勾选对应连接即可。
+打开已连接的 **华为 LocalCSE** 进入工作台：
+
+- **顶部状态栏**：查看集群汇总指标；出现异常实例或禁用配置时会显示快捷筛选芯片，右侧可手动刷新或设置自动刷新间隔。
+- **微服务页**：搜索筛选微服务，点击任意行展开详情抽屉查看实例、契约、调用关系、元数据或跳转关联配置，也可新建/删除微服务。
+- **实例页**：平铺查看全部实例，点击 Endpoint 直接复制，可对单个实例或勾选多个实例批量执行上线、下线、摘机、拨测、注销等操作。
+- **配置中心页**：左侧选择配置项、右侧编辑内容；支持 `Ctrl/Cmd+S` 保存、保存前 **变更预览**、切换启用/禁用、克隆或新建配置。
+- **历史配置页**：选择配置项查看各历史版本时间轴与 Diff 差异，确认后点击 **回滚到此版本** 即可恢复。
+
+### 4. 开启 DBX AI / MCP（可选）
+
+1. 进入 DBX **设置 → MCP → 能力（Capabilities）**。
+2. 开启 **华为 LocalCSE**，并选择允许的最高权限级别（`read` 只读 / `write` 写入 / `full` 完全控制）。
+3. 进入 **设置 → MCP → 权限（Permissions）**，勾选需要授权的 LocalCSE 连接。
+
+完成授权后，即可在 DBX AI 对话或外部 MCP 客户端中直接通过 `dbx_localcse__*` 工具查询或管理 LocalCSE。
 
 ## 开源协议
 
